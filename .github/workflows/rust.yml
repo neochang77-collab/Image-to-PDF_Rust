@@ -1,3 +1,0 @@
-git add app.ico build.rs Cargo.toml
-git commit -m "Embed exe icon"
-git push
