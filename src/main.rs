@@ -141,12 +141,73 @@ fn style(ctx: &egui::Context) {
     });
 }
 
+// ---------------------------------------------------------------- fonts / icons
+fn setup_fonts(ctx: &egui::Context) {
+    use egui::{FontData, FontFamily};
+    let mut fonts = egui::FontDefinitions::default();
+    let dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+    let load = |n: &str| std::fs::read(format!("{}\\Fonts\\{}", dir, n)).ok();
+    let base = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    if let Some(r) = load("segoeui.ttf") {
+        fonts.font_data.insert("ui".into(), FontData::from_owned(r).into());
+        fonts.families.get_mut(&FontFamily::Proportional).unwrap().insert(0, "ui".into());
+    }
+    let mut bold_fam = base.clone();
+    if let Some(b) = load("segoeuib.ttf") {
+        fonts.font_data.insert("ui-bold".into(), FontData::from_owned(b).into());
+        bold_fam.insert(0, "ui-bold".into());
+    }
+    fonts.families.insert(FontFamily::Name("bold".into()), bold_fam); // falls back to regular if Segoe is missing
+    ctx.set_fonts(fonts);
+}
+
+fn bold(t: &str, size: f32) -> RichText {
+    RichText::new(t).font(egui::FontId::new(size, egui::FontFamily::Name("bold".into())))
+}
+
+#[derive(Clone, Copy)]
+enum Icon { Up, Down, Cross }
+
+fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(34.0, 32.0), if enabled { Sense::click() } else { Sense::hover() });
+    let p = ui.painter();
+    if enabled && resp.hovered() {
+        p.rect_filled(rect, 4.0, Color32::from_white_alpha(if resp.is_pointer_button_down_on() { 8 } else { 18 }));
+    }
+    let col = if enabled { Color32::WHITE } else { Color32::from_rgb(0x6E, 0x6E, 0x6E) };
+    let c = rect.center();
+    match icon {
+        Icon::Up => { p.add(egui::Shape::convex_polygon(vec![c + egui::vec2(0.0, -5.0), c + egui::vec2(6.0, 4.0), c + egui::vec2(-6.0, 4.0)], col, Stroke::NONE)); }
+        Icon::Down => { p.add(egui::Shape::convex_polygon(vec![c + egui::vec2(0.0, 5.0), c + egui::vec2(-6.0, -4.0), c + egui::vec2(6.0, -4.0)], col, Stroke::NONE)); }
+        Icon::Cross => {
+            let s = Stroke::new(1.8, col);
+            p.line_segment([c + egui::vec2(-5.0, -5.0), c + egui::vec2(5.0, 5.0)], s);
+            p.line_segment([c + egui::vec2(-5.0, 5.0), c + egui::vec2(5.0, -5.0)], s);
+        }
+    }
+    resp.on_hover_text(tip)
+}
+
+fn info_badge(ui: &mut egui::Ui, col: Color32, icon: &str) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+    let p = ui.painter();
+    let c = rect.center();
+    let v = egui::vec2;
+    let s = Stroke::new(1.8, Color32::BLACK);
+    p.circle_filled(c, 10.0, col);
+    match icon {
+        "\u{2713}" => { p.line_segment([c + v(-4.0, 0.5), c + v(-1.0, 3.5)], s); p.line_segment([c + v(-1.0, 3.5), c + v(4.5, -3.5)], s); }
+        "\u{2715}" => { p.line_segment([c + v(-3.5, -3.5), c + v(3.5, 3.5)], s); p.line_segment([c + v(-3.5, 3.5), c + v(3.5, -3.5)], s); }
+        _ => { p.line_segment([c + v(0.0, -5.0), c + v(0.0, 1.5)], s); p.circle_filled(c + v(0.0, 5.0), 1.2, Color32::BLACK); }
+    }
+}
+
 fn card<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::none().fill(CARD).stroke(Stroke::new(1.0, STROKE)).rounding(8.0)
         .inner_margin(egui::Margin { left: 16.0, right: 16.0, top: 14.0, bottom: 16.0 })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).strong().size(15.0));
+            ui.label(bold(title, 15.0));
             ui.add_space(2.0);
             add(ui)
         }).inner
@@ -160,6 +221,7 @@ fn num_box(ui: &mut egui::Ui, v: &mut f64, suffix: &str, enabled: bool) {
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        setup_fonts(&cc.egui_ctx);
         style(&cc.egui_ctx);
         let logo = cc.egui_ctx.load_texture("logo", logo_image(128), egui::TextureOptions::LINEAR);
         App {
@@ -322,13 +384,13 @@ impl App {
             .outer_margin(egui::Margin { left: 24.0, right: 24.0, top: 0.0, bottom: 12.0 })
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(icon).color(icon_col).strong().size(16.0));
+                    info_badge(ui, icon_col, icon);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(title).strong());
+                        ui.label(bold(&title, 14.0));
                         if !msg.is_empty() { ui.add(egui::Label::new(RichText::new(msg).color(TEXT2)).selectable(true)); }
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("✕").on_hover_text("Dismiss").clicked() { close = true; }
+                        if icon_button(ui, Icon::Cross, true, "Dismiss").clicked() { close = true; }
                         if let Some(f) = &folder {
                             if ui.button("Open folder").clicked() { open_folder(f); }
                         }
@@ -344,7 +406,7 @@ impl App {
             ui.set_min_size(Vec2::new(w - 34.0, h - 34.0));
             ui.set_max_width(w - 34.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Images").strong().size(15.0));
+                ui.label(bold("Images", 15.0));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let n = self.files.len();
                     if n > 0 { ui.label(RichText::new(format!("{} file{}", n, if n == 1 { "" } else { "s" })).color(TEXT3).size(12.0)); }
@@ -352,10 +414,10 @@ impl App {
             });
             let any_sel = self.sel.iter().any(|&s| s);
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new("＋ Add files").color(Color32::BLACK).strong()).fill(ACCENT).min_size(Vec2::new(0.0, 32.0))).clicked() { acts.push(Act::Add); }
+                if ui.add(egui::Button::new(bold("Add files", 14.0).color(Color32::BLACK)).fill(ACCENT).min_size(Vec2::new(0.0, 32.0))).clicked() { acts.push(Act::Add); }
                 ui.add_space(6.0);
-                for (t, tip, a) in [("▲", "Move up", Act::Up), ("▼", "Move down", Act::Down), ("✕", "Remove selected (Del)", Act::RemoveSel)] {
-                    if ui.add_enabled(any_sel, egui::Button::new(t).frame(false).min_size(Vec2::new(34.0, 32.0))).on_hover_text(tip).clicked() { acts.push(a); }
+                for (ic, tip, a) in [(Icon::Up, "Move up", Act::Up), (Icon::Down, "Move down", Act::Down), (Icon::Cross, "Remove selected (Del)", Act::RemoveSel)] {
+                    if icon_button(ui, ic, any_sel, tip).clicked() { acts.push(a); }
                 }
             });
 
@@ -376,8 +438,10 @@ impl App {
                     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::click());
                     let r = rect.shrink2(Vec2::new(4.0, 2.0));
                     let sel = self.sel[i];
-                    if sel || resp.hovered() {
-                        ui.painter().rect_filled(r, 4.0, Color32::from_white_alpha(if sel { 24 } else { 12 }));
+                    if sel {
+                        ui.painter().rect(r, 4.0, Color32::from_rgba_unmultiplied(96, 205, 255, 48), Stroke::new(1.0, Color32::from_rgba_unmultiplied(96, 205, 255, 140)));
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(r, 4.0, Color32::from_white_alpha(12));
                     }
                     if sel { ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(r.left() + 1.0, r.center().y - 9.0), Vec2::new(3.0, 18.0)), 1.5, ACCENT); }
                     ui.painter().text(egui::pos2(r.left() + 23.0, r.center().y), egui::Align2::CENTER_CENTER, (i + 1).to_string(), egui::FontId::proportional(12.0), TEXT3);
@@ -385,7 +449,7 @@ impl App {
                     let tw = (r.right() - 12.0 - x).max(10.0);
                     let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
                     let dir = p.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
-                    for (txt, y, font, col) in [(name, r.top() + 7.0, 14.0, Color32::WHITE), (dir, r.center().y + 3.0, 12.0, TEXT3)] {
+                    for (txt, y, font, col) in [(name, r.top() + 7.0, 14.0, if sel { ACCENT } else { Color32::WHITE }), (dir, r.center().y + 3.0, 12.0, TEXT3)] {
                         let mut job = egui::text::LayoutJob::simple(txt, egui::FontId::proportional(font), col, tw);
                         job.wrap.max_rows = 1; job.wrap.break_anywhere = true;
                         let g = ui.fonts(|f| f.layout_job(job));
@@ -576,7 +640,7 @@ impl eframe::App for App {
                 };
                 ui.label(RichText::new(status).color(TEXT2));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let go = egui::Button::new(RichText::new("💾 Save output").color(Color32::BLACK).strong()).fill(ACCENT).min_size(Vec2::new(150.0, 36.0));
+                    let go = egui::Button::new(bold("Save output", 15.0).color(Color32::BLACK)).fill(ACCENT).min_size(Vec2::new(150.0, 36.0));
                     if ui.add_enabled(n > 0 && !self.running(), go).clicked() { self.run(ctx); }
                     if self.running() {
                         let (a, b) = self.progress;
@@ -593,7 +657,7 @@ impl eframe::App for App {
                 ui.image((self.logo.id(), Vec2::splat(48.0)));
                 ui.vertical(|ui| {
                     ui.add_space(2.0);
-                    ui.label(RichText::new("Image to PDF").size(26.0).strong());
+                    ui.label(bold("Image to PDF", 26.0));
                     ui.label(RichText::new("BMP, GIF, JPG, PNG, TIF, WEBP …").color(TEXT2));
                 });
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| { ui.add_space(24.0); ui.label(RichText::new("v6.0 · Rust").color(TEXT2).size(12.0)); });
